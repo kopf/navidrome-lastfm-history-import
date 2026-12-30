@@ -1,7 +1,6 @@
 import sqlite3
 import pytest
 from pathlib import Path
-from datetime import datetime
 from navidrome_lastfm_history_import.db import Database
 
 @pytest.fixture
@@ -25,7 +24,7 @@ def mock_db_path(tmp_path):
             item_id TEXT, 
             item_type TEXT, 
             play_count INTEGER, 
-            play_date DATETIME,
+            play_date INTEGER,
             UNIQUE(user_id, item_id, item_type)
         )
     """)
@@ -53,14 +52,11 @@ def test_get_earliest_play_timestamp(db):
     
     # Add a play
     track_info = {"id": "m1", "artist_id": "art1", "album_id": "alb1"}
-    db.update_plays("u1", track_info, 1, 1000)
+    db.update_plays("u1", track_info, 1, 1_000_000)
     db.commit()
     
-    # uts 1000 is 1970-01-01 00:16:40 (depending on TZ, but it's consistent in sqlite if stored as string)
-    # Actually Database class uses datetime.fromtimestamp which uses local time. 
-    # Let's just check it returns a value.
     ts = db.get_earliest_play_timestamp("u1")
-    assert ts is not None
+    assert ts == 1_000_000
 
 def test_find_track_case_insensitive(db):
     info = db.find_track("zulu pearls", "no heroes no honeymoons", "no heroes no honeymoons")
@@ -73,41 +69,40 @@ def test_update_plays_existing_annotation(db, mock_db_path):
     track_info = {"id": "m1", "artist_id": "art1", "album_id": "alb1"}
     
     # Initial update
-    db.update_plays("u1", track_info, 1, 1000)
+    db.update_plays("u1", track_info, 1, 1_000_000)
     db.commit()
     
     # Second update
-    db.update_plays("u1", track_info, 2, 2000)
+    db.update_plays("u1", track_info, 2, 2_000_000)
     db.commit()
     
     conn = sqlite3.connect(mock_db_path)
     row = conn.execute("SELECT play_count, play_date FROM annotation WHERE item_id = 'm1'").fetchone()
     assert row[0] == 3
-    assert "1970-01-01" in row[1]
+    assert row[1] == 2_000_000
     conn.close()
 
 def test_update_plays_older_date_does_not_overwrite(db, mock_db_path):
     track_info = {"id": "m1", "artist_id": "art1", "album_id": "alb1"}
     
     # Initial update with newer date
-    db.update_plays("u1", track_info, 1, 2000)
+    db.update_plays("u1", track_info, 1, 2_000_000)
     db.commit()
     
     # Second update with older date
-    db.update_plays("u1", track_info, 2, 1000)
+    db.update_plays("u1", track_info, 2, 1_000_000)
     db.commit()
     
     conn = sqlite3.connect(mock_db_path)
     row = conn.execute("SELECT play_count, play_date FROM annotation WHERE item_id = 'm1'").fetchone()
     assert row[0] == 3
     # Should still have the date from ts=2000
-    expected_date = datetime.fromtimestamp(2000).strftime('%Y-%m-%d %H:%M:%S')
-    assert row[1] == expected_date
+    assert row[1] == 2_000_000
     conn.close()
 
 def test_update_plays_dry_run(db, mock_db_path):
     track_info = {"id": "m1", "artist_id": "art1", "album_id": "alb1"}
-    db.update_plays("u1", track_info, 1, 1000, dry_run=True)
+    db.update_plays("u1", track_info, 1, 1_000_000, dry_run=True)
     db.commit()
     
     conn = sqlite3.connect(mock_db_path)

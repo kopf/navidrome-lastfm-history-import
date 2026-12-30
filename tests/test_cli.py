@@ -7,11 +7,13 @@ from navidrome_lastfm_history_import.cli import main, parse_iso_date
 
 def test_parse_iso_date():
     # Simple date
-    assert parse_iso_date("2023-01-01") == 1672531200
+    assert parse_iso_date("2023-01-01") == 1672531200000
     # Date with time
-    assert parse_iso_date("2023-01-01T12:00:00") == 1672574400
+    assert parse_iso_date("2023-01-01T12:00:00") == 1672574400000
     # ISO format with Z
-    assert parse_iso_date("2023-01-01T00:00:00Z") == 1672531200
+    assert parse_iso_date("2023-01-01T00:00:00Z") == 1672531200000
+    # Millisecond precision
+    assert parse_iso_date("2023-01-01T00:00:00.123Z") == 1672531200123
     # Invalid date
     with pytest.raises(Exception):
         parse_iso_date("not-a-date")
@@ -40,7 +42,7 @@ def setup_data(tmp_path):
             item_id TEXT, 
             item_type TEXT, 
             play_count INTEGER, 
-            play_date DATETIME,
+            play_date INTEGER,
             UNIQUE(user_id, item_id, item_type)
         )
     """)
@@ -118,7 +120,7 @@ def test_cli_before_existing(setup_data, caplog):
     
     # Add an existing play at ts=500
     conn = sqlite3.connect(db_path)
-    conn.execute("INSERT INTO annotation VALUES ('u1', 'm1', 'media_file', 1, '1970-01-01 00:08:20')") # ts 500
+    conn.execute("INSERT INTO annotation VALUES ('u1', 'm1', 'media_file', 1, 500000)")
     conn.commit()
     conn.close()
     
@@ -127,6 +129,21 @@ def test_cli_before_existing(setup_data, caplog):
     with caplog.at_level(logging.INFO):
         result = runner.invoke(main, [str(db_path), str(json_path), '--user', 'admin', '--before-existing'])
     
+    assert result.exit_code == 0
+    assert "Filtering scrobbles before existing play date" in caplog.text
+    assert "No scrobbles to import" in caplog.text
+
+def test_cli_before_existing_epoch_timestamp(setup_data, caplog):
+    db_path, json_path = setup_data
+    conn = sqlite3.connect(db_path)
+    conn.execute("INSERT INTO annotation VALUES ('u1', 'm1', 'media_file', 1, 0)")
+    conn.commit()
+    conn.close()
+
+    runner = CliRunner()
+    with caplog.at_level(logging.INFO):
+        result = runner.invoke(main, [str(db_path), str(json_path), '--user', 'admin', '--before-existing'])
+
     assert result.exit_code == 0
     assert "Filtering scrobbles before existing play date" in caplog.text
     assert "No scrobbles to import" in caplog.text

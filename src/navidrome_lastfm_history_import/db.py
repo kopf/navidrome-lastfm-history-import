@@ -3,7 +3,6 @@ import logging
 from pathlib import Path
 from typing import Optional, List, Dict, Tuple
 import re
-from datetime import datetime
 from rapidfuzz import fuzz
 
 logger = logging.getLogger(__name__)
@@ -28,13 +27,7 @@ class Database:
     def get_earliest_play_timestamp(self, user_id: str) -> Optional[int]:
         query = "SELECT MIN(play_date) FROM annotation WHERE user_id = ? AND item_type = 'media_file'"
         row = self.conn.execute(query, (user_id,)).fetchone()
-        if row and row[0]:
-            try:
-                dt = datetime.strptime(row[0], '%Y-%m-%d %H:%M:%S')
-                return int(dt.timestamp())
-            except ValueError:
-                return None
-        return None
+        return int(row[0]) if row and row[0] is not None else None
 
     def _normalize(self, text: str) -> str:
         if not text:
@@ -92,7 +85,7 @@ class Database:
 
         return None
 
-    def update_item_plays(self, user_id: str, item_id: str, item_type: str, count: int, last_play_date: str, dry_run: bool = False):
+    def update_item_plays(self, user_id: str, item_id: str, item_type: str, count: int, last_play_date: int, dry_run: bool = False):
         """
         Helper to update or insert annotation for a specific item type.
         """
@@ -104,8 +97,8 @@ class Database:
 
         if row:
             new_count = row["play_count"] + count
-            current_date_str = row["play_date"]
-            if not current_date_str or last_play_date > current_date_str:
+            current_play_date = row["play_date"]
+            if current_play_date is None or last_play_date > current_play_date:
                 update_query = """
                     UPDATE annotation 
                     SET play_count = ?, play_date = ? 
@@ -126,19 +119,17 @@ class Database:
             """
             self.conn.execute(insert_query, (user_id, item_id, item_type, count, last_play_date))
 
-    def update_plays(self, user_id: str, track_info: Dict[str, str], count: int, latest_timestamp: int, dry_run: bool = False):
+    def update_plays(self, user_id: str, track_info: Dict[str, str], count: int, latest_timestamp_ms: int, dry_run: bool = False):
         """
         Updates play_count and play_date for track, album, and artist.
         """
-        last_play_date = datetime.fromtimestamp(latest_timestamp).strftime('%Y-%m-%d %H:%M:%S')
-        
         # Update Track
-        self.update_item_plays(user_id, track_info["id"], "media_file", count, last_play_date, dry_run)
+        self.update_item_plays(user_id, track_info["id"], "media_file", count, latest_timestamp_ms, dry_run)
         
         # Update Album
         if track_info.get("album_id"):
-            self.update_item_plays(user_id, track_info["album_id"], "album", count, last_play_date, dry_run)
+            self.update_item_plays(user_id, track_info["album_id"], "album", count, latest_timestamp_ms, dry_run)
             
         # Update Artist
         if track_info.get("artist_id"):
-            self.update_item_plays(user_id, track_info["artist_id"], "artist", count, last_play_date, dry_run)
+            self.update_item_plays(user_id, track_info["artist_id"], "artist", count, latest_timestamp_ms, dry_run)
