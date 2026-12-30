@@ -58,6 +58,18 @@ def test_get_earliest_play_timestamp(db):
     ts = db.get_earliest_play_timestamp("u1")
     assert ts == 1_000_000
 
+def test_get_earliest_play_timestamp_handles_legacy_text(db):
+    db.conn.execute(
+        "INSERT INTO annotation VALUES (?, ?, ?, ?, ?)",
+        ("u1", "m1", "media_file", 1, "1970-01-01 02:16:40.123456789 +0200 EET"),
+    )
+    db.conn.execute(
+        "INSERT INTO annotation VALUES (?, ?, ?, ?, ?)",
+        ("u1", "m2", "media_file", 1, 1_700_000_000_000),
+    )
+
+    assert db.get_earliest_play_timestamp("u1") == 1_000_123
+
 def test_find_track_case_insensitive(db):
     info = db.find_track("zulu pearls", "no heroes no honeymoons", "no heroes no honeymoons")
     assert info["id"] == "m1"
@@ -81,6 +93,20 @@ def test_update_plays_existing_annotation(db, mock_db_path):
     assert row[0] == 3
     assert row[1] == 2_000_000
     conn.close()
+
+def test_update_plays_handles_legacy_text_date(db, mock_db_path):
+    db.conn.execute(
+        "INSERT INTO annotation VALUES (?, ?, ?, ?, ?)",
+        ("u1", "m1", "media_file", 1, "1970-01-01 00:16:40"),
+    )
+
+    db.update_plays("u1", {"id": "m1"}, 1, 2_000_000)
+
+    row = db.conn.execute(
+        "SELECT play_count, play_date FROM annotation WHERE item_id = 'm1'"
+    ).fetchone()
+    assert row["play_count"] == 2
+    assert row["play_date"] == 2_000_000
 
 def test_update_plays_older_date_does_not_overwrite(db, mock_db_path):
     track_info = {"id": "m1", "artist_id": "art1", "album_id": "alb1"}

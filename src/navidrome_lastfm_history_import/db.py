@@ -3,6 +3,7 @@ import logging
 from pathlib import Path
 from typing import Optional, List, Dict, Tuple
 import re
+from datetime import datetime, timezone
 from rapidfuzz import fuzz
 
 logger = logging.getLogger(__name__)
@@ -25,9 +26,41 @@ class Database:
         return row["id"] if row else None
 
     def get_earliest_play_timestamp(self, user_id: str) -> Optional[int]:
-        query = "SELECT MIN(play_date) FROM annotation WHERE user_id = ? AND item_type = 'media_file'"
-        row = self.conn.execute(query, (user_id,)).fetchone()
-        return int(row[0]) if row and row[0] is not None else None
+        query = "SELECT play_date FROM annotation WHERE user_id = ? AND item_type = 'media_file'"
+        rows = self.conn.execute(query, (user_id,))
+        timestamps = (
+            self._play_date_to_unix_ms(row["play_date"])
+            for row in rows
+        )
+        return min((timestamp for timestamp in timestamps if timestamp is not None), default=None)
+
+    @staticmethod
+    def _play_date_to_unix_ms(play_date: object) -> Optional[int]:
+        if play_date is None:
+            return None
+        if isinstance(play_date, int):
+            return play_date
+        if not isinstance(play_date, str):
+            raise TypeError(f"Unsupported annotation play_date type: {type(play_date).__name__}")
+
+        value = play_date.strip()
+        if value.startswith("0000-00-00"):
+            return None
+
+        value = re.sub(r" [A-Za-z]{2,5}$", "", value)
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        value = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", value)
+        value = re.sub(r"(\.\d{6})\d+", r"\1", value)
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError(f"Unsupported annotation play_date value: {play_date!r}") from exc
+
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        delta = parsed.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
 
     def _normalize(self, text: str) -> str:
         if not text:
@@ -97,7 +130,7 @@ class Database:
 
         if row:
             new_count = row["play_count"] + count
-            current_play_date = row["play_date"]
+            current_play_date = self._play_date_to_unix_ms(row["play_date"])
             if current_play_date is None or last_play_date > current_play_date:
                 update_query = """
                     UPDATE annotation 
