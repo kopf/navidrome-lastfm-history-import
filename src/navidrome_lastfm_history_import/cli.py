@@ -24,7 +24,8 @@ def parse_iso_date(date_str: Optional[str]) -> Optional[int]:
         dt = datetime.fromisoformat(s)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
-        return int(dt.timestamp())
+        delta = dt.astimezone(timezone.utc) - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return delta.days * 86_400_000 + delta.seconds * 1000 + delta.microseconds // 1000
     except ValueError as e:
         raise click.BadParameter(f"Invalid ISO date format: {e}")
 
@@ -62,8 +63,8 @@ def main(db_path: Path, json_path: Path, user: str, fuzzy: bool, since: str, unt
 
         if before_existing:
             earliest_ts = db.get_earliest_play_timestamp(user_id)
-            if earliest_ts:
-                logger.info(f"Filtering scrobbles before existing play date: {datetime.fromtimestamp(earliest_ts, tz=timezone.utc)}")
+            if earliest_ts is not None:
+                logger.info(f"Filtering scrobbles before existing play date: {datetime.fromtimestamp(earliest_ts / 1000, tz=timezone.utc)}")
                 if until_ts is None or earliest_ts < until_ts:
                     until_ts = earliest_ts
             else:
@@ -91,7 +92,7 @@ def main(db_path: Path, json_path: Path, user: str, fuzzy: bool, since: str, unt
             if track_info:
                 media_file_id = track_info["id"]
                 logger.info(f"Updating: [bold cyan]{artist}[/bold cyan] - [bold white]{title}[/bold white] ([bold yellow]{media_file_id}[/bold yellow]) (+{stats['count']} plays)")
-                db.update_plays(user_id, track_info, stats['count'], stats['latest_uts'], dry_run=dry_run)
+                db.update_plays(user_id, track_info, stats['count'], stats['latest_timestamp_ms'], dry_run=dry_run)
                 matched_count += 1
             else:
                 logger.debug(f"Could not match: {artist} - {album} - {title}")
